@@ -1,12 +1,14 @@
 // GET  /api/historique        -> liste résumée des parties (la plus récente en premier)
 // GET  /api/historique?id=... -> une partie complète
 // POST /api/historique        -> enregistre une partie terminée
-import { readIndex, readPartie, savePartie, saveNotes, cleVin } from "../lib/store.js";
+import { readIndex, readPartie, savePartie, saveNotes, cleVin, resumeDe, trouverParRef } from "../lib/store.js";
+import { cors } from "../lib/cors.js";
 
 const MAX_BYTES = 600_000;
 
 export default async function handler(req, res) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (cors(req, res)) return;
+  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.STOCKAGE_LOCAL) {
     return res.status(500).json({ erreur: "Le stockage de l'historique n'est pas branché sur Vercel." });
   }
   try {
@@ -36,21 +38,9 @@ export default async function handler(req, res) {
       const partie = nettoyer(b);
       if (!partie) return res.status(400).json({ erreur: "Partie incomplète, rien n'a été enregistré." });
 
-      const classement = Object.entries(partie.scores).sort((x, y) => y[1] - x[1]);
-      const resume = {
-        id: partie.id,
-        date: partie.date,
-        cle: partie.cle,
-        nom: partie.vin.nom || "Vin sans nom",
-        producteur: partie.vin.producteur || "",
-        millesime: partie.vin.millesime || "",
-        appellation: partie.vin.appellation || "",
-        mode: partie.mode,
-        source: partie.source,
-        classement,
-        total: partie.total,
-        miniature: partie.miniature,
-      };
+      const deja = await trouverParRef(partie.ref);
+      if (deja) return res.status(200).json(deja);
+      const resume = resumeDe(partie);
       await savePartie(partie, resume);
       return res.status(200).json(resume);
     }
@@ -95,6 +85,8 @@ function nettoyer(b) {
     reveal: b.reveal === "fin" ? "fin" : "chaque",
     source: ["photo", "nom", "rejeu"].includes(b.source) ? b.source : "nom",
     nomTape: txt(b.nomTape, 200),
+    ref: typeof b.ref === "string" && /^[a-z0-9-]{6,80}$/.test(b.ref) ? b.ref : "",
+    origine: b.origine === "garderie" ? "garderie" : "appli",
     total: Number(b.total) || 0,
     sources: (Array.isArray(b.sources) ? b.sources : [])
       .filter((x) => x && typeof x.url === "string" && x.url.startsWith("https://"))

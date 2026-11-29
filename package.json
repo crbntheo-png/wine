@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
-    "@vercel/blob": "2.9.0"
+    "@vercel/blob": "2.9.0",
+    "@vercel/functions": "3.11.3"
   }
 }

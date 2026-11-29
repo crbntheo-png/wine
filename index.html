@@ -260,32 +260,68 @@ function validQuiz(d){
   return {vin:d.vin,questions:qs,deja:Array.isArray(d.deja)?d.deja:[],sources};
 }
 
+/* ---------- Mémoire du téléphone (rien ne se perd si on quitte l'appli) ---------- */
+const MEM = {
+  get(k){ try{ return JSON.parse(localStorage.getItem("aveugle."+k)); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem("aveugle."+k, JSON.stringify(v)); }catch(e){} },
+  del(k){ try{ localStorage.removeItem("aveugle."+k); }catch(e){} }
+};
+const newRef = () => (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+
+/* ---------- Scan : il tourne sur le serveur, même si on quitte la page ---------- */
 async function analyse(file){
   S.err=null;
   if(file){
     try{ S.photo={url:await shrink(file), histo:await shrink(file,640,0.7), mini:await shrink(file,160,0.7)}; }
     catch(e){ S.err="Impossible de lire cette photo. Essaie une autre image (JPEG ou PNG)."; return go("scan"); }
   }
+  S.source = file && S.photo ? "photo" : "nom";
   go("loading");
   try{
-    S.source = file && S.photo ? "photo" : "nom";
     const body = S.source==="photo" ? {image:S.photo.url} : {nom:S.nomTape.trim()};
-    const r = await fetch("/api/quiz",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const r = await fetch("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     let d=null; try{ d=await r.json(); }catch(e){}
-    if(!r.ok || !d){ S.err=(d&&d.erreur)||"Le serveur n'a pas répondu ("+r.status+"). Réessaie."; return go("scan"); }
-    if(d.erreur){ S.err="Claude n'a pas pu identifier le vin : "+d.erreur; return go("scan"); }
-    const quiz=validQuiz(d);
-    if(!quiz){ S.err="La réponse reçue n'était pas exploitable. Réessaie, avec une photo plus nette de l'étiquette."; return go("scan"); }
-    startQuiz(quiz);
+    if(!r.ok || !d || !d.job){ S.err=(d&&d.erreur)||"Le serveur n'a pas répondu ("+r.status+"). Réessaie."; return go("scan"); }
+    // On note le scan dans le téléphone : si on ferme l'appli, on le retrouve au retour.
+    MEM.set("scan",{job:d.job, debut:Date.now(), source:S.source, nomTape:S.nomTape,
+      photo:S.source==="photo"&&S.photo?{histo:S.photo.histo,mini:S.photo.mini}:null});
+    suivreScan();
   }catch(e){
     S.err="Pas de connexion au serveur. Vérifie ton réseau et réessaie.";
     go("scan");
   }
 }
 
+let suivi=null;
+async function suivreScan(){
+  const sc=MEM.get("scan"); if(!sc) return;
+  if(suivi) return; // un seul suivi à la fois
+  suivi=true;
+  try{
+    while(MEM.get("scan") && MEM.get("scan").job===sc.job){
+      if(S.screen!=="loading" && !["hist","detail"].includes(S.screen)) go("loading");
+      let d=null;
+      try{ const r=await fetch("/api/scan?job="+encodeURIComponent(sc.job),{cache:"no-store"}); d=await r.json(); }
+      catch(e){ d=null; } // pas de réseau : on réessaie, le scan continue sur le serveur
+      if(d && d.statut==="pret"){
+        const quiz=validQuiz(d.resultat);
+        MEM.del("scan");
+        S.source=sc.source; S.nomTape=sc.nomTape||""; S.photo=sc.photo||S.photo;
+        if(!quiz){ S.err="La réponse reçue n'était pas exploitable. Réessaie, avec une photo plus nette de l'étiquette."; go("scan"); }
+        else startQuiz(quiz);
+        break;
+      }
+      if(d && (d.statut==="erreur" || (!d.statut && d.erreur))){ MEM.del("scan"); S.err=d.erreur||"Le scan a échoué."; go("scan"); break; }
+      await new Promise(ok=>setTimeout(ok, document.hidden?8000:2500));
+    }
+  } finally { suivi=null; }
+}
+function annulerScan(){ MEM.del("scan"); S.err=null; go("scan"); }
+
 function startQuiz(quiz){
   S.quiz={...quiz, questions:quiz.questions.map(shuffleOptions)};
   S.q=0; S.turn=0; S.answers={}; S.winners={}; S.saved=null; S.savedId=null; S.notes={}; S.notesSaved=null;
+  S.ref=newRef();
   go("serve");
 }
 
@@ -350,7 +386,9 @@ function screenLoading(){
   $step.textContent="Le vin";
   return [el("section",{class:"card"},
     el("div",{class:"status"},el("div",{class:"spinner","aria-hidden":"true"}),el("span",null,"Claude lit l'étiquette, cherche les fiches de dégustation sur Internet et prépare les questions...")),
-    el("p",{class:"lead"},"Ça prend en général 30 à 60 secondes. Profites-en pour servir les verres."))];
+    el("p",{class:"lead"},"Ça prend en général 30 à 60 secondes. Profites-en pour servir les verres."),
+    el("p",{class:"lead"},"Tu peux fermer l'appli ou changer de page : le scan continue, tu le retrouves en revenant.")),
+    el("button",{class:"btn ghost block",onclick:annulerScan},"Abandonner ce scan")];
 }
 
 function screenServe(){
@@ -537,28 +575,39 @@ function payload(){
   const sc=computeScores();
   return {
     vin:S.quiz.vin, joueurs:players(), scores:Object.fromEntries(players().map(p=>[p,sc[p]||0])),
-    sources:S.quiz.sources||[],
+    sources:S.quiz.sources||[], ref:S.ref, origine:"appli",
     mode:S.mode, chef:S.mode==="chef"?S.players[S.chef]:"", reveal:S.reveal, source:S.source, nomTape:S.source==="nom"?S.nomTape:"",
     total:S.quiz.questions.reduce((t,q)=>t+(Number(q.points)||1),0),
     photo:S.source!=="nom"&&S.photo?(S.photo.histo||""):"", miniature:S.source!=="nom"&&S.photo?(S.photo.mini||""):"",
     questions:S.quiz.questions.map((q,qi)=>({...q, choix:S.mode==="tous"?(S.answers[qi]||{}):{}, trouve:S.mode==="chef"?(S.winners[qi]||[]):[]}))
   };
 }
+// Une partie terminée est d'abord gardée dans le téléphone, puis envoyée.
+// Si l'envoi rate (réseau, appli fermée), elle repart toute seule à la prochaine ouverture.
+async function envoyerPartie(pl){
+  const r=await fetch("/api/historique",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(pl)});
+  if(!r.ok) throw new Error("envoi");
+  const d=await r.json().catch(()=>null);
+  const att=(MEM.get("attente")||[]).filter(x=>x.ref!==pl.ref); MEM.set("attente",att);
+  return d;
+}
 async function saveGame(){
   S.saved="saving";
-  try{
-    const r=await fetch("/api/historique",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload())});
-    S.saved = r.ok ? "ok" : "err";
-    if(r.ok){ try{ const d=await r.json(); S.savedId=d&&d.id||null; }catch(e){} }
-  }catch(e){ S.saved="err"; }
+  const pl=payload();
+  const att=(MEM.get("attente")||[]).filter(x=>x.ref!==pl.ref); att.push(pl); MEM.set("attente",att);
+  try{ const d=await envoyerPartie(pl); S.saved="ok"; S.savedId=d&&d.id||null; }
+  catch(e){ S.saved="err"; }
   S.hist=null;
   if(S.screen==="end") render();
+}
+async function renvoyerEnAttente(){
+  for(const pl of (MEM.get("attente")||[])){ try{ await envoyerPartie(pl); S.hist=null; }catch(e){ break; } }
 }
 function saveStatus(){
   if(S.quiz.exemple) return el("p",{class:"saved"},"Partie d'exemple : elle n'est pas enregistrée dans l'historique.");
   if(S.saved===null) saveGame();
   if(S.saved==="ok") return el("p",{class:"saved ok"},"✓ Partie enregistrée dans l'historique.");
-  if(S.saved==="err") return el("p",{class:"saved"},"La partie n'a pas pu être enregistrée.",el("button",{class:"btn ghost small",onclick:()=>{saveGame();render();}},"Réessayer"));
+  if(S.saved==="err") return el("p",{class:"saved"},"Pas de réseau : la partie est gardée dans le téléphone et sera envoyée toute seule dès que possible.",el("button",{class:"btn ghost small",onclick:()=>{saveGame();render();}},"Réessayer maintenant"));
   return el("p",{class:"saved"},"Enregistrement dans l'historique...");
 }
 
@@ -609,6 +658,7 @@ function screenHist(){
           el("small",null,`${fmtDate(e.date)} · ${w?`${w[0]} gagne (${w[1]}/${e.total})`:""} · ${(e.classement||[]).length} joueur${(e.classement||[]).length>1?"s":""}`),
           el("div",{class:"row"},
             Number.isFinite(e.moyenne)?el("span",{class:"badge note"},`Aimé à ${e.moyenne} %`):null,
+            e.origine==="garderie"?el("span",{class:"badge"},"Garderie"):null,
             count[e.cle]>1?el("span",{class:"badge"},`Dégusté ${count[e.cle]} fois`):null)));
     })),
     f && !items.length ? el("p",{class:"lead"},"Aucune partie ne correspond.") : null,
@@ -655,11 +705,29 @@ function screenDetail(){
 }
 
 const SCREENS={setup:screenSetup,scan:screenScan,loading:screenLoading,serve:screenServe,handoff:screenHandoff,answer:screenAnswer,reveal:screenReveal,chefq:screenChefQ,end:screenEnd,hist:screenHist,detail:screenDetail};
-function render(){ $app.replaceChildren(...[].concat(SCREENS[S.screen]()).filter(Boolean)); }
+const EN_JEU=["serve","handoff","answer","reveal","chefq","end"];
+function render(){
+  $app.replaceChildren(...[].concat(SCREENS[S.screen]()).filter(Boolean));
+  // La partie en cours est gardée dans le téléphone : si on quitte l'appli, on reprend où on en était.
+  if(EN_JEU.includes(S.screen) && S.quiz && !S.quiz.exemple){
+    const {hist,detail,photo,...reste}=S;
+    MEM.set("partie",{...reste, photo:photo?{histo:photo.histo,mini:photo.mini}:null, quand:Date.now()});
+  } else if(["setup","scan"].includes(S.screen)) MEM.del("partie");
+}
 
 /* ---------- Démarrage ---------- */
 document.getElementById("histBtn").addEventListener("click",()=>{ S.hist=null; openHist(); });
+(function reprendre(){
+  const p=MEM.get("partie");
+  if(p && p.quiz && EN_JEU.includes(p.screen) && Date.now()-p.quand < 12*3600*1000){
+    S={...S,...p,hist:null,detail:null,saved:p.saved==="saving"?null:p.saved};
+    S.resume=true;
+  }
+})();
 render();
+if(MEM.get("scan")) suivreScan();
+renvoyerEnAttente();
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ if(MEM.get("scan")) suivreScan(); renvoyerEnAttente(); } });
 })();
 </script>
 </body>
