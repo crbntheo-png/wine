@@ -19,6 +19,12 @@ Autorisé depuis `https://qg-du-week-end.vercel.app` (CORS).
   - Un scan "en cours" depuis plus de 3 minutes est renvoyé comme erreur ("interrompu, relance-le").
 - `QUIZ` = `{ vin: {nom, producteur, pays, region, appellation, cepages, millesime, couleur, degre, elevage, aromes}, questions: [{categorie, question, options[4], reponse (index), explication, fiabilite: "sure"|"probable", points 1-3}], sources: [{url, titre}], cle, deja: [parties déjà jouées avec ce vin] }`
 
+### Photo propre de la bouteille
+- Dans le résultat d'un scan : `QUIZ.vin.image` = adresse https d'une photo produit (page de caviste ou du domaine), ou `null`.
+- Pour un vin déjà joué : `POST /api/image {nom, producteur?, millesime?, appellation?, cle?}` (ou `GET` avec les mêmes paramètres) → `{ image: "https://..." | null, cache }`.
+- La photo vient de l'image annoncée par la page produit (JSON-LD Product ou og:image), vérifiée comme vraie image. Jamais inventée par Claude.
+- Cache par vin : une même bouteille ne coûte qu'une fois (si rien n'est trouvé, nouvel essai au bout de 14 jours).
+
 ### Historique commun
 - `GET /api/historique` → liste résumée (la plus récente d'abord) ; `GET /api/historique?id=<id>` → une partie complète.
 - `POST /api/historique` avec une partie terminée :
