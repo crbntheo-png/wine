@@ -299,7 +299,7 @@ function screenSetup(){
   const okCount = S.mode==="chef" ? S.players.length>=2 : S.players.length>=1;
   return [
     el("h1",null,"Goûtez. Devinez. Comparez."),
-    el("p",{class:"lead"},"Une personne photographie l'étiquette en cachette. Claude prépare les questions. Tout le monde goûte et essaie de trouver la région, le cépage, l'âge, les arômes..."),
+    el("p",{class:"lead"},"Photographiez l'étiquette. Claude se renseigne sur ce vin et prépare des questions de dégustation : sec ou sucré, fruité, tanins, arômes, finale, évolution... Tout le monde goûte et répond."),
     el("section",{class:"card"},
       el("div",{class:"label"},"Les joueurs"),
       el("div",{class:"row"},chips.length?chips:el("span",{class:"lead"},"Ajoute au moins un joueur.")),
@@ -330,8 +330,8 @@ function screenScan(){
   const file=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true,id:"photoIn",onchange:e=>{const f=e.target.files&&e.target.files[0]; if(f) analyse(f);}});
   const nom=el("input",{type:"text",id:"nomVin",placeholder:"Ex : Château Musar 2017",value:S.nomTape,oninput:e=>{S.nomTape=e.target.value;}});
   return [
-    el("h1",null,"Scanne l'étiquette, sans la montrer"),
-    el("div",{class:"note"},el("b",null,"Règle d'or : "),"une seule personne voit la bouteille. Elle prend la photo, puis cache la bouteille (une chaussette fait l'affaire) avant de servir."),
+    el("h1",null,"Scanne l'étiquette"),
+    el("div",{class:"note"},el("b",null,"Astuce : "),"prends l'étiquette bien à plat, de face et sans reflet. Les questions porteront sur ce qu'on voit, sent et goûte dans le verre, pas sur ce qui est écrit sur la bouteille."),
     S.err ? el("div",{class:"err",role:"alert"},S.err) : null,
     el("section",{class:"card"},
       el("div",{class:"label"},"Photo de l'étiquette"),
@@ -358,7 +358,7 @@ function screenServe(){
   const n=S.quiz.questions.length;
   return [
     S.quiz.exemple ? el("div",{class:"example"},"Partie d'exemple : vin fictif pour tester le jeu") : null,
-    el("h1",null,"C'est prêt. Cachez la bouteille."),
+    el("h1",null,"C'est prêt. Servez !"),
     dejaBlock(S.quiz.deja),
     el("p",{class:"lead"},`${n} questions vous attendent. Servez, regardez la robe, sentez, goûtez.`),
     el("section",{class:"card"},
