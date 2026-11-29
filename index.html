@@ -114,6 +114,22 @@ table.score tr:first-child td{color:var(--wine);font-size:1.1rem}
 .actions{display:flex;flex-direction:column;gap:10px}
 .example{font-size:.8rem;color:var(--warn);font-weight:600}
 .foot{font-size:.8rem;color:var(--muted);text-align:center}
+.histbtn{font:inherit;font-weight:600;font-size:.9rem;background:transparent;border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 14px;cursor:pointer}
+.histbtn:hover{border-color:var(--wine);color:var(--wine)}
+.hlist{display:flex;flex-direction:column;gap:10px}
+.hitem{font:inherit;text-align:left;display:grid;grid-template-columns:56px 1fr;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--ink);cursor:pointer}
+.hitem:hover{border-color:var(--wine)}
+.hitem>div{min-width:0;display:flex;flex-direction:column;gap:2px}
+.hitem b{font-weight:600;overflow-wrap:anywhere}
+.hitem small{color:var(--muted);font-size:.85rem}
+.thumb{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--wine-soft);display:flex;align-items:center;justify-content:center;font-family:var(--display);color:var(--wine);font-size:1.4rem}
+.badge{display:inline-block;align-self:flex-start;background:var(--wine-soft);color:var(--wine);font-weight:600;font-size:.75rem;border-radius:999px;padding:2px 8px}
+.deja{background:var(--leaf-soft);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.deja b{color:var(--leaf)}
+.saved{font-size:.9rem;color:var(--muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.saved.ok{color:var(--leaf)}
+.qblock{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:1px solid var(--line)}
+.qblock:first-of-type{border-top:0;padding-top:0}
 </style>
 </head>
 <body>
@@ -121,7 +137,8 @@ table.score tr:first-child td{color:var(--wine);font-size:1.1rem}
 <div class="wrap">
   <header class="top">
     <div class="brand">À l'aveugle<small>le jeu de dégustation</small></div>
-    <div class="step" id="stepLabel">Préparation</div>
+    <div class="step" id="stepLabel" hidden>Préparation</div>
+    <button class="histbtn" id="histBtn" type="button">Historique</button>
   </header>
   <main id="app" class="wrap" style="max-width:none"></main>
   <p class="foot">Quiz préparé par Claude à partir de l'étiquette. Les réponses "sûres" viennent de l'étiquette et des règles de l'appellation, les "probables" du style typique.</p>
@@ -157,7 +174,11 @@ let S = {
   quiz:null, q:0, turn:0,
   answers:{},           // answers[q][player] = index d'option (mode tous)
   winners:{},           // winners[q] = [players] (mode chef)
-  scores:{}, photo:null, err:null, nomTape:""
+  scores:{}, photo:null, err:null, nomTape:"",
+  source:"nom",
+  saved:null,           // null | "saving" | "ok" | "err" : enregistrement de la partie dans l'historique
+  hist:null, histErr:null, histFiltre:"",
+  detail:null, detailErr:null, from:"setup"
 };
 
 
@@ -174,7 +195,7 @@ function el(tag, attrs, ...kids){
     else if(v===true) n.setAttribute(k,"");
     else if(v!==false && v!=null) n.setAttribute(k,v);
   }
-  for(const k of kids.flat()){ if(k==null||k===false) continue; n.append(k instanceof Node?k:document.createTextNode(String(k))); }
+  for(const k of kids.flat(Infinity)){ if(k==null||k===false) continue; n.append(k instanceof Node?k:document.createTextNode(String(k))); }
   return n;
 }
 function go(screen){ S.screen=screen; render(); window.scrollTo(0,0); }
@@ -200,17 +221,17 @@ function computeScores(){
 }
 
 /* ---------- Image : réduite avant envoi ---------- */
-function shrink(file){
+function shrink(file,max=1568,q=0.85){
   return new Promise((resolve,reject)=>{
     const url=URL.createObjectURL(file);
     const img=new Image();
     img.onload=()=>{
-      const max=1568, r=Math.min(1,max/Math.max(img.width,img.height));
+      const r=Math.min(1,max/Math.max(img.width,img.height));
       const c=document.createElement("canvas");
       c.width=Math.round(img.width*r); c.height=Math.round(img.height*r);
       c.getContext("2d").drawImage(img,0,0,c.width,c.height);
       URL.revokeObjectURL(url);
-      resolve(c.toDataURL("image/jpeg",0.85));
+      resolve(c.toDataURL("image/jpeg",q));
     };
     img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("image"));};
     img.src=url;
@@ -226,18 +247,19 @@ function validQuiz(d){
       reponse:Number(q.reponse),explication:String(q.explication||""),fiabilite:q.fiabilite==="sure"?"sure":"probable",
       points:[1,2,3].includes(Number(q.points))?Number(q.points):1}));
   if(qs.length<3) return null;
-  return {vin:d.vin,questions:qs};
+  return {vin:d.vin,questions:qs,deja:Array.isArray(d.deja)?d.deja:[]};
 }
 
 async function analyse(file){
   S.err=null;
   if(file){
-    try{ S.photo={url:await shrink(file)}; }
+    try{ S.photo={url:await shrink(file), histo:await shrink(file,640,0.7), mini:await shrink(file,160,0.7)}; }
     catch(e){ S.err="Impossible de lire cette photo. Essaie une autre image (JPEG ou PNG)."; return go("scan"); }
   }
   go("loading");
   try{
-    const body = file && S.photo ? {image:S.photo.url} : {nom:S.nomTape.trim()};
+    S.source = file && S.photo ? "photo" : "nom";
+    const body = S.source==="photo" ? {image:S.photo.url} : {nom:S.nomTape.trim()};
     const r = await fetch("/api/quiz",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     let d=null; try{ d=await r.json(); }catch(e){}
     if(!r.ok || !d){ S.err=(d&&d.erreur)||"Le serveur n'a pas répondu ("+r.status+"). Réessaie."; return go("scan"); }
@@ -253,7 +275,7 @@ async function analyse(file){
 
 function startQuiz(quiz){
   S.quiz={...quiz, questions:quiz.questions.map(shuffleOptions)};
-  S.q=0; S.turn=0; S.answers={}; S.winners={};
+  S.q=0; S.turn=0; S.answers={}; S.winners={}; S.saved=null;
   go("serve");
 }
 
@@ -327,6 +349,7 @@ function screenServe(){
   return [
     S.quiz.exemple ? el("div",{class:"example"},"Partie d'exemple : vin fictif pour tester le jeu") : null,
     el("h1",null,"C'est prêt. Cachez la bouteille."),
+    dejaBlock(S.quiz.deja),
     el("p",{class:"lead"},`${n} questions vous attendent. Servez, regardez la robe, sentez, goûtez.`),
     el("section",{class:"card"},
       el("div",{class:"label"},"Déroulé"),
@@ -376,10 +399,12 @@ function screenAnswer(){
 }
 
 function revealBlock(q,qi){
-  const a=S.answers[qi]||{};
+  return answersBlock(q, S.mode==="tous" ? (S.answers[qi]||{}) : null);
+}
+function answersBlock(q,a){
   return [
     el("div",{class:"opts"},q.options.map((o,i)=>{
-      const who = S.mode==="tous" ? Object.keys(a).filter(p=>a[p]===i) : [];
+      const who = a ? Object.keys(a).filter(p=>a[p]===i) : [];
       return el("div",{class:"opt "+(i===q.reponse?"good":"bad")},el("span",null,(i===q.reponse?"✓ ":"")+o),
         who.length?el("span",{class:"who"},who.join(", ")):null);
     })),
@@ -434,6 +459,7 @@ function screenEnd(){
   return [
     S.quiz.exemple ? el("div",{class:"example"},"Partie d'exemple : vin fictif") : null,
     el("h1",null,rank.length?`${rank[0][0]} a le meilleur palais`:"Fin de partie"),
+    saveStatus(),
     el("section",{class:"card"},el("div",{class:"label"},`Classement · sur ${total} points`),
       el("table",{class:"score"},el("tbody",null,rank.map(([p,s],i)=>el("tr",null,el("td",null,`${i+1}. ${p}`),el("td",null,`${s} pt${s>1?"s":""}`)))))),
     el("section",{class:"card"},el("div",{class:"label"},"Le vin dévoilé"),
@@ -444,14 +470,135 @@ function screenEnd(){
         el("b",null,q.question),...revealBlock(q,qi)))) : null,
     el("div",{class:"actions"},
       el("button",{class:"btn primary block",onclick:()=>{S.photo=null;S.err=null;S.nomTape="";go("scan");}},"Vin suivant"),
-      el("button",{class:"btn ghost block",onclick:()=>go("setup")},"Changer les joueurs ou le mode"))
+      el("button",{class:"btn ghost block",onclick:()=>go("setup")},"Changer les joueurs ou le mode"),
+      el("button",{class:"btn ghost block",onclick:openHist},"Voir l'historique"))
   ];
 }
 
-const SCREENS={setup:screenSetup,scan:screenScan,loading:screenLoading,serve:screenServe,handoff:screenHandoff,answer:screenAnswer,reveal:screenReveal,chefq:screenChefQ,end:screenEnd};
+/* ---------- Historique ---------- */
+const fmtDate = iso => { try{ return new Date(iso).toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})+" à "+new Date(iso).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); }catch(e){ return ""; } };
+const okImg = u => typeof u==="string" && u.startsWith("data:image/jpeg;base64,");
+const ptsTxt = n => `${n} pt${n>1?"s":""}`;
+
+function payload(){
+  const sc=computeScores();
+  return {
+    vin:S.quiz.vin, joueurs:players(), scores:Object.fromEntries(players().map(p=>[p,sc[p]||0])),
+    mode:S.mode, chef:S.mode==="chef"?S.players[S.chef]:"", reveal:S.reveal, source:S.source, nomTape:S.source==="nom"?S.nomTape:"",
+    total:S.quiz.questions.reduce((t,q)=>t+(Number(q.points)||1),0),
+    photo:S.source!=="nom"&&S.photo?(S.photo.histo||""):"", miniature:S.source!=="nom"&&S.photo?(S.photo.mini||""):"",
+    questions:S.quiz.questions.map((q,qi)=>({...q, choix:S.mode==="tous"?(S.answers[qi]||{}):{}, trouve:S.mode==="chef"?(S.winners[qi]||[]):[]}))
+  };
+}
+async function saveGame(){
+  S.saved="saving";
+  try{
+    const r=await fetch("/api/historique",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload())});
+    S.saved = r.ok ? "ok" : "err";
+  }catch(e){ S.saved="err"; }
+  S.hist=null;
+  if(S.screen==="end") render();
+}
+function saveStatus(){
+  if(S.quiz.exemple) return el("p",{class:"saved"},"Partie d'exemple : elle n'est pas enregistrée dans l'historique.");
+  if(S.saved===null) saveGame();
+  if(S.saved==="ok") return el("p",{class:"saved ok"},"✓ Partie enregistrée dans l'historique.");
+  if(S.saved==="err") return el("p",{class:"saved"},"La partie n'a pas pu être enregistrée.",el("button",{class:"btn ghost small",onclick:()=>{saveGame();render();}},"Réessayer"));
+  return el("p",{class:"saved"},"Enregistrement dans l'historique...");
+}
+
+function dejaBlock(deja){
+  if(!deja || !deja.length) return null;
+  const last=deja[0], w=(last.classement||[])[0];
+  return el("section",{class:"deja"},
+    el("b",null,`Ce vin a déjà été dégusté ${deja.length===1?"une fois":deja.length+" fois"}`),
+    el("p",null,`Dernière fois le ${fmtDate(last.date)}${w?` : ${w[0]} avait gagné avec ${ptsTxt(w[1])} sur ${last.total}`:""}.`),
+    el("div",{class:"row"},deja.slice(0,3).map(e=>el("button",{class:"btn ghost small",onclick:()=>openDetail(e.id)},"Voir la partie du "+fmtDate(e.date).split(" à ")[0]))));
+}
+
+async function openHist(){
+  S.from = S.screen==="detail" ? S.from : S.screen; go("hist");
+  if(S.hist) return;
+  S.histErr=null;
+  try{ const r=await fetch("/api/historique"); const d=await r.json(); if(!r.ok) throw new Error(d&&d.erreur); S.hist=Array.isArray(d)?d:[]; }
+  catch(e){ S.histErr=(e&&e.message)||"L'historique ne répond pas."; }
+  if(S.screen==="hist") render();
+}
+async function openDetail(id){
+  if(S.screen!=="hist") S.from=S.screen;
+  S.detail=null; S.detailErr=null; go("detail");
+  try{ const r=await fetch("/api/historique?id="+encodeURIComponent(id)); const d=await r.json(); if(!r.ok) throw new Error(d&&d.erreur); S.detail=d; }
+  catch(e){ S.detailErr=(e&&e.message)||"Partie introuvable."; }
+  if(S.screen==="detail") render();
+}
+
+function screenHist(){
+  const back=el("button",{class:"btn ghost block",onclick:()=>go(S.from && S.from!=="hist" && S.from!=="detail" ? S.from : "setup")},"Retour");
+  if(S.histErr) return [el("h1",null,"Historique"),el("div",{class:"err",role:"alert"},S.histErr),back];
+  if(!S.hist) return [el("h1",null,"Historique"),el("div",{class:"status"},el("div",{class:"spinner","aria-hidden":"true"}),el("span",null,"Chargement des parties...")),back];
+  const count={}; S.hist.forEach(e=>count[e.cle]=(count[e.cle]||0)+1);
+  const f=S.histFiltre.trim().toLowerCase();
+  const items=S.hist.filter(e=>!f || [e.nom,e.producteur,e.appellation,e.millesime,...(e.classement||[]).map(c=>c[0])].join(" ").toLowerCase().includes(f));
+  const search=el("input",{type:"text",id:"histSearch",placeholder:"Chercher un vin, un joueur...",value:S.histFiltre,oninput:e=>{S.histFiltre=e.target.value; const pos=e.target.selectionStart; render(); const n=document.getElementById("histSearch"); if(n){n.focus(); n.setSelectionRange(pos,pos);}}});
+  return [
+    el("h1",null,"Historique"),
+    el("p",{class:"lead"},S.hist.length?`${S.hist.length} partie${S.hist.length>1?"s":""} jouée${S.hist.length>1?"s":""}. Touche une partie pour voir qui a répondu quoi, et pourquoi.`:"Aucune partie pour l'instant. Chaque partie terminée s'enregistre ici toute seule."),
+    S.hist.length ? el("div",{class:"row"},search) : null,
+    el("div",{class:"hlist"},items.map(e=>{
+      const w=(e.classement||[])[0];
+      return el("button",{class:"hitem",onclick:()=>openDetail(e.id)},
+        okImg(e.miniature)?el("img",{class:"thumb",src:e.miniature,alt:""}):el("span",{class:"thumb","aria-hidden":"true"},"V"),
+        el("div",null,
+          el("b",null,[e.nom,e.millesime].filter(Boolean).join(" · ")),
+          el("small",null,[e.producteur,e.appellation].filter(Boolean).join(" · ")),
+          el("small",null,`${fmtDate(e.date)} · ${w?`${w[0]} gagne (${w[1]}/${e.total})`:""} · ${(e.classement||[]).length} joueur${(e.classement||[]).length>1?"s":""}`),
+          count[e.cle]>1?el("span",{class:"badge"},`Dégusté ${count[e.cle]} fois`):null));
+    })),
+    f && !items.length ? el("p",{class:"lead"},"Aucune partie ne correspond.") : null,
+    back
+  ];
+}
+
+function screenDetail(){
+  const back=el("button",{class:"btn ghost block",onclick:openHist},"Retour à l'historique");
+  if(S.detailErr) return [el("div",{class:"err",role:"alert"},S.detailErr),back];
+  const P=S.detail;
+  if(!P) return [el("div",{class:"status"},el("div",{class:"spinner","aria-hidden":"true"}),el("span",null,"Chargement de la partie...")),back];
+  const v=P.vin||{};
+  const rank=Object.entries(P.scores||{}).sort((a,b)=>b[1]-a[1]);
+  const fiche=[["Producteur",v.producteur],["Pays",v.pays],["Région",v.region],["Appellation",v.appellation],["Cépage(s)",v.cepages],
+    ["Millésime",v.millesime],["Couleur",v.couleur],["Degré",v.degre],["Élevage",v.elevage],["Arômes typiques",v.aromes]].filter(r=>r[1]);
+  const comment=[
+    P.mode==="chef"?`Mode chef de partie (chef : ${P.chef||"?"})`:"Mode tout le monde joue",
+    P.reveal==="fin"?"réponses révélées à la fin":"réponses après chaque question",
+    P.source==="photo"?"vin reconnu sur la photo de l'étiquette":P.source==="rejeu"?"partie rejouée depuis l'historique (mêmes questions)":`vin tapé à la main : "${P.nomTape||v.nom}"`
+  ].join(" · ");
+  return [
+    el("div",{class:"label"},fmtDate(P.date)),
+    el("h1",null,[v.nom,v.millesime].filter(Boolean).join(" · ")||"Vin sans nom"),
+    okImg(P.photo)?el("img",{class:"photo",src:P.photo,alt:"Photo de l'étiquette prise ce jour-là"}):null,
+    el("section",{class:"card"},el("div",{class:"label"},"Comment on a joué"),el("p",null,comment)),
+    el("section",{class:"card"},el("div",{class:"label"},`Classement · sur ${P.total} points`),
+      el("table",{class:"score"},el("tbody",null,rank.map(([p,sc],i)=>el("tr",null,el("td",null,`${i+1}. ${p}`),el("td",null,ptsTxt(sc))))))),
+    el("section",{class:"card"},el("div",{class:"label"},"Le vin"),
+      el("dl",{class:"fiche"},fiche.map(([k,val])=>[el("dt",null,k),el("dd",null,String(val))]))),
+    el("section",{class:"card"},el("div",{class:"label"},"Qui a répondu quoi, et pourquoi"),
+      (P.questions||[]).map(q=>el("div",{class:"qblock"},
+        el("div",{class:"qhead"},el("span",{class:"cat"},q.categorie),el("span",{class:"pts"},ptsTxt(q.points))),
+        el("b",null,q.question),
+        ...answersBlock(q, P.mode==="tous" ? (q.choix||{}) : null),
+        P.mode==="chef" ? el("p",null,(q.trouve||[]).length?"Ont trouvé : "+q.trouve.join(", "):"Personne n'a trouvé.") : null))),
+    el("div",{class:"actions"},
+      el("button",{class:"btn primary block",onclick:()=>{ S.source="rejeu"; S.photo=okImg(P.photo)?{histo:P.photo,mini:okImg(P.miniature)?P.miniature:""}:null; startQuiz({vin:v,questions:(P.questions||[]).map(({choix,trouve,...q})=>q),deja:[]}); }},"Rejouer ce vin (mêmes questions)"),
+      back)
+  ];
+}
+
+const SCREENS={setup:screenSetup,scan:screenScan,loading:screenLoading,serve:screenServe,handoff:screenHandoff,answer:screenAnswer,reveal:screenReveal,chefq:screenChefQ,end:screenEnd,hist:screenHist,detail:screenDetail};
 function render(){ $app.replaceChildren(...[].concat(SCREENS[S.screen]()).filter(Boolean)); }
 
 /* ---------- Démarrage ---------- */
+document.getElementById("histBtn").addEventListener("click",()=>{ S.hist=null; openHist(); });
 render();
 })();
 </script>

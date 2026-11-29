@@ -2,6 +2,7 @@
 // demande à Claude d'identifier le vin et renvoie un quiz de dégustation en JSON.
 // La clé est lue dans la variable d'environnement ANTHROPIC_API_KEY (réglée sur Vercel).
 import Anthropic from "@anthropic-ai/sdk";
+import { readIndex, cleVin, dejaJoue } from "../lib/store.js";
 
 const client = new Anthropic();
 const MODEL = "claude-opus-5-5";
@@ -59,6 +60,7 @@ Chaque question a exactement 4 options courtes et plausibles (de vrais pièges d
 "points" : 1 (facile), 2 (moyen) ou 3 (expert).
 "explication" (1 à 2 phrases) dit pourquoi, avec un indice qu'on peut retrouver dans le verre.
 Nous sommes en ${new Date().getFullYear()} pour calculer l'âge.
+Dans "vin", "nom" est le nom du vin ou de la cuvée tel qu'écrit sur l'étiquette, sans la couleur ni le millésime, et "producteur" le nom du domaine ou du château.
 Tout en français. Laisse "" pour une info du vin que tu ne connais pas, et "erreur" à "" si tout va bien.`;
 }
 
@@ -105,6 +107,11 @@ export default async function handler(req, res) {
     const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     const data = safeParse(text);
     if (!data) return res.status(502).json({ erreur: "Réponse illisible, réessaie." });
+    // Ce vin a-t-il déjà été joué ? (l'historique ne doit jamais bloquer la partie)
+    data.deja = [];
+    if (!data.erreur && data.vin && process.env.BLOB_READ_WRITE_TOKEN) {
+      try { data.deja = dejaJoue(await readIndex(), cleVin(data.vin)); } catch {}
+    }
     return res.status(200).json(data);
   } catch (e) {
     const status = e && e.status;
