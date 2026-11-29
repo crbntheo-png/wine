@@ -1,5 +1,16 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#7d1d3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="À l'aveugle">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-512.png">
 <title>À l'aveugle</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;500;600;700&display=swap">
 <style>
@@ -26,6 +37,9 @@
   --bg:#1c1216;--card:#271a20;--ink:#f3e7ec;--muted:#b39ea8;--wine:#e0728f;--wine-soft:#43202d;
   --leaf:#7cc4a2;--leaf-soft:#1f3a2e;--warn:#e7b267;--warn-soft:#3d2c14;--line:#3a2930;color-scheme:dark}
 *{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+[hidden]{display:none!important}
+img{max-width:100%}
 html,body{min-height:100%}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 48px}
@@ -101,6 +115,8 @@ table.score tr:first-child td{color:var(--wine);font-size:1.1rem}
 .example{font-size:.8rem;color:var(--warn);font-weight:600}
 .foot{font-size:.8rem;color:var(--muted);text-align:center}
 </style>
+</head>
+<body>
 
 <div class="wrap">
   <header class="top">
@@ -144,7 +160,6 @@ let S = {
   scores:{}, photo:null, err:null, nomTape:""
 };
 
-let sample = null, canImages = false;
 
 const $app = document.getElementById("app");
 const $step = document.getElementById("stepLabel");
@@ -195,38 +210,14 @@ function shrink(file){
       c.width=Math.round(img.width*r); c.height=Math.round(img.height*r);
       c.getContext("2d").drawImage(img,0,0,c.width,c.height);
       URL.revokeObjectURL(url);
-      c.toBlob(b=>b?resolve(b):reject(new Error("image")),"image/jpeg",0.85);
+      resolve(c.toDataURL("image/jpeg",0.85));
     };
     img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("image"));};
     img.src=url;
   });
 }
 
-/* ---------- Demande à Claude ---------- */
-function prompt(nomTape){
-  return `Tu es un sommelier expert et un animateur de jeu de dégustation à l'aveugle.
-${nomTape ? `Le vin est : "${nomTape}".` : "La photo jointe montre l'étiquette (et peut-être la bouteille) d'un vin. Lis-la attentivement : nom, producteur, appellation, millésime, degré, mentions."}
-
-Ta mission : identifier ce vin le plus précisément possible, puis préparer un quiz de 8 questions pour des joueurs qui le goûtent SANS voir la bouteille.
-
-Règles de fiabilité (très important) :
-- Ne t'appuie que sur des faits solides : ce qui est écrit sur l'étiquette, les règles officielles de l'appellation (cépages autorisés, zone), et le style typique reconnu de l'appellation et du producteur.
-- Pour chaque question, indique "fiabilite": "sure" si la réponse vient de l'étiquette ou d'une règle officielle, "probable" si elle vient du style typique (arômes, tanins, élevage non écrit...).
-- N'invente jamais une note de dégustation précise de cette cuvée comme si tu la connaissais. Si tu ne reconnais pas la cuvée exacte, raisonne à partir de l'appellation.
-- Si l'étiquette est illisible ou que ce n'est pas un vin, renvoie {"erreur":"explication courte en français"}.
-
-Questions : variées et jouables en goûtant. Couvre si possible : Couleur/robe, Pays, Région, Appellation, Cépage, Arômes, Bouche (tanins, acidité, sucre), Âge/millésime, Élevage (fût/cuve), Degré d'alcool. Va du plus facile au plus dur.
-Chaque question a exactement 4 options courtes et plausibles (de vrais pièges de dégustateur, pas des réponses absurdes), une seule bonne.
-points : 1 (facile), 2 (moyen) ou 3 (expert).
-L'explication (1 à 2 phrases) dit pourquoi, avec un indice qu'on peut retrouver dans le verre.
-Nous sommes en ${new Date().getFullYear()} pour calculer l'âge.
-
-Réponds UNIQUEMENT avec ce JSON, en français :
-{"vin":{"nom":"","producteur":"","pays":"","region":"","appellation":"","cepages":"","millesime":"","couleur":"","degre":"","elevage":"","aromes":""},
- "questions":[{"categorie":"","question":"","options":["","","",""],"reponse":0,"explication":"","fiabilite":"sure","points":1}]}
-"reponse" est l'index (0 à 3) de la bonne option. Laisse "" pour une info du vin que tu ne connais pas.`;
-}
-
+/* ---------- Quiz reçu du serveur ---------- */
 function validQuiz(d){
   if(!d || !d.vin || !Array.isArray(d.questions)) return null;
   const qs=d.questions.filter(q=>q && typeof q.question==="string" && Array.isArray(q.options) && q.options.length>=2
@@ -241,25 +232,21 @@ function validQuiz(d){
 async function analyse(file){
   S.err=null;
   if(file){
-    try{ S.photo={blob:await shrink(file)}; S.photo.url=URL.createObjectURL(S.photo.blob); }
+    try{ S.photo={url:await shrink(file)}; }
     catch(e){ S.err="Impossible de lire cette photo. Essaie une autre image (JPEG ou PNG)."; return go("scan"); }
   }
   go("loading");
   try{
-    const opts={modelTier:"default"};
-    if(file && S.photo) opts.images=[S.photo.blob];
-    const d = await sample.json(prompt(file?"":S.nomTape), opts);
-    if(d && d.erreur){ S.err="Claude n'a pas pu identifier le vin : "+d.erreur; return go("scan"); }
+    const body = file && S.photo ? {image:S.photo.url} : {nom:S.nomTape.trim()};
+    const r = await fetch("/api/quiz",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    let d=null; try{ d=await r.json(); }catch(e){}
+    if(!r.ok || !d){ S.err=(d&&d.erreur)||"Le serveur n'a pas répondu ("+r.status+"). Réessaie."; return go("scan"); }
+    if(d.erreur){ S.err="Claude n'a pas pu identifier le vin : "+d.erreur; return go("scan"); }
     const quiz=validQuiz(d);
     if(!quiz){ S.err="La réponse reçue n'était pas exploitable. Réessaie, avec une photo plus nette de l'étiquette."; return go("scan"); }
     startQuiz(quiz);
   }catch(e){
-    const code=e&&e.code;
-    S.err = code==="not_granted" ? "Tu as refusé l'accès à Claude. Sans lui, seul le vin d'exemple est jouable."
-      : code==="rate_limited" ? "Trop de demandes d'un coup. Attends une minute puis réessaie."
-      : code==="images_unavailable" ? "L'envoi de photo n'est pas possible ici. Tape plutôt le nom du vin."
-      : code==="image_rejected" ? "Cette photo est refusée (format ou taille). Essaie une autre image."
-      : "Ça n'a pas marché ("+(code||"erreur")+"). Réessaie.";
+    S.err="Pas de connexion au serveur. Vérifie ton réseau et réessaie.";
     go("scan");
   }
 }
@@ -310,21 +297,18 @@ function screenScan(){
   $step.textContent="Le vin";
   const file=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true,id:"photoIn",onchange:e=>{const f=e.target.files&&e.target.files[0]; if(f) analyse(f);}});
   const nom=el("input",{type:"text",id:"nomVin",placeholder:"Ex : Château Musar 2017",value:S.nomTape,oninput:e=>{S.nomTape=e.target.value;}});
-  const noClaude=!sample;
   return [
     el("h1",null,"Scanne l'étiquette, sans la montrer"),
     el("div",{class:"note"},el("b",null,"Règle d'or : "),"une seule personne voit la bouteille. Elle prend la photo, puis cache la bouteille (une chaussette fait l'affaire) avant de servir."),
     S.err ? el("div",{class:"err",role:"alert"},S.err) : null,
-    noClaude ? el("div",{class:"err"},"Claude n'est pas disponible dans cette vue (ouvre la page depuis claude.ai, connecté). Le vin d'exemple reste jouable.") : null,
     el("section",{class:"card"},
       el("div",{class:"label"},"Photo de l'étiquette"),
       S.photo ? el("img",{class:"photo",src:S.photo.url,alt:"Dernière photo prise"}) : null,
-      el("label",{class:"btn primary block",for:"photoIn","aria-disabled":String(noClaude||!canImages),style:(noClaude||!canImages)?"opacity:.5;pointer-events:none":""},"Prendre la photo",file),
-      (!noClaude && !canImages) ? el("p",{class:"lead"},"L'envoi de photo n'est pas disponible ici : tape le nom du vin ci-dessous.") : null
+      el("label",{class:"btn primary block",for:"photoIn"},"Prendre la photo",file)
     ),
     el("section",{class:"card"},
       el("div",{class:"label"},"Ou tape le nom du vin"),
-      el("div",{class:"row"},nom,el("button",{class:"btn ghost small",disabled:noClaude,onclick:()=>{ if(S.nomTape.trim()){ S.photo=null; analyse(null);} }},"Valider"))
+      el("div",{class:"row"},nom,el("button",{class:"btn ghost small",onclick:()=>{ if(S.nomTape.trim()){ S.photo=null; analyse(null);} }},"Valider"))
     ),
     el("button",{class:"btn ghost block",onclick:()=>go("setup")},"Retour")
   ];
@@ -451,7 +435,7 @@ function screenEnd(){
     S.quiz.exemple ? el("div",{class:"example"},"Partie d'exemple : vin fictif") : null,
     el("h1",null,rank.length?`${rank[0][0]} a le meilleur palais`:"Fin de partie"),
     el("section",{class:"card"},el("div",{class:"label"},`Classement · sur ${total} points`),
-      el("table",{class:"score"},el("tbody",null,rank.map(([p,s],i)=>el("tr",null,el("td",null,`${i+1}. ${p}`),el("td",null,`${s} pts`)))))),
+      el("table",{class:"score"},el("tbody",null,rank.map(([p,s],i)=>el("tr",null,el("td",null,`${i+1}. ${p}`),el("td",null,`${s} pt${s>1?"s":""}`)))))),
     el("section",{class:"card"},el("div",{class:"label"},"Le vin dévoilé"),
       el("dl",{class:"fiche"},fiche.map(([k,val])=>[el("dt",null,k),el("dd",null,String(val))]))),
     S.reveal==="fin" ? el("section",{class:"card"},el("div",{class:"label"},"Toutes les réponses"),
@@ -468,19 +452,8 @@ const SCREENS={setup:screenSetup,scan:screenScan,loading:screenLoading,serve:scr
 function render(){ $app.replaceChildren(...[].concat(SCREENS[S.screen]()).filter(Boolean)); }
 
 /* ---------- Démarrage ---------- */
-function start(saved){
-  if(saved && saved.screen && SCREENS[saved.screen] && saved.screen!=="loading"){ S={...S,...saved,photo:null}; }
-  render();
-}
-window.claude?.hot?.snapshot?.(()=>({...S,photo:null,screen:S.screen==="loading"?"scan":S.screen}));
-if(window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-
-if(window.claude && window.claude.use){
-  window.claude.use("sample").then(async s=>{
-    sample=s;
-    if(s){ try{ const l=await s.limits(); canImages=!!(l&&l.images); }catch(e){ canImages=false; } }
-    if(S.screen==="scan") render();
-  }).catch(()=>{});
-}
+render();
 })();
 </script>
+</body>
+</html>

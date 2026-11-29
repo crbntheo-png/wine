@@ -1,0 +1,14 @@
+{
+  "name": "À l'aveugle",
+  "short_name": "À l'aveugle",
+  "description": "Le jeu de dégustation de vin à l'aveugle",
+  "lang": "fr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3eef0",
+  "theme_color": "#7d1d3a",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
