@@ -1,7 +1,7 @@
 // GET  /api/historique        -> liste résumée des parties (la plus récente en premier)
 // GET  /api/historique?id=... -> une partie complète
 // POST /api/historique        -> enregistre une partie terminée
-import { readIndex, readPartie, savePartie, cleVin } from "../lib/store.js";
+import { readIndex, readPartie, savePartie, saveNotes, cleVin } from "../lib/store.js";
 
 const MAX_BYTES = 600_000;
 
@@ -23,6 +23,16 @@ export default async function handler(req, res) {
       const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body || {});
       if (raw.length > MAX_BYTES) return res.status(413).json({ erreur: "Partie trop lourde à enregistrer." });
       const b = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
+      // Mise à jour des notes (en %) d'une partie déjà enregistrée
+      if (b.id && b.notes && !b.vin) {
+        const notes = {};
+        for (const [p, n] of Object.entries(b.notes).slice(0, 20)) {
+          const v = Math.round(Number(n));
+          if (Number.isFinite(v) && v >= 0 && v <= 100) notes[txt(p, 30)] = v;
+        }
+        const r = await saveNotes(String(b.id), notes);
+        return r ? res.status(200).json(r) : res.status(404).json({ erreur: "Partie introuvable." });
+      }
       const partie = nettoyer(b);
       if (!partie) return res.status(400).json({ erreur: "Partie incomplète, rien n'a été enregistré." });
 
@@ -86,6 +96,10 @@ function nettoyer(b) {
     source: ["photo", "nom", "rejeu"].includes(b.source) ? b.source : "nom",
     nomTape: txt(b.nomTape, 200),
     total: Number(b.total) || 0,
+    sources: (Array.isArray(b.sources) ? b.sources : [])
+      .filter((x) => x && typeof x.url === "string" && x.url.startsWith("https://"))
+      .slice(0, 12).map((x) => ({ url: txt(x.url, 500), titre: txt(x.titre, 160) })),
+    notes: {},
     photo: img(b.photo, 400_000),
     miniature: img(b.miniature, 20_000),
   };
