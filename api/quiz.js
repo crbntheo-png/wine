@@ -77,10 +77,10 @@ async function ask(content, withFallback) {
 }
 
 export default async function handler(req, res) {
-  if (req.method !== "POST") return res.status(405).json({ erreur: "Méthode non autorisée." });
   if (!process.env.ANTHROPIC_API_KEY) {
     return res.status(500).json({ erreur: "La clé Claude (ANTHROPIC_API_KEY) n'est pas réglée sur Vercel." });
   }
+  if (req.method !== "POST") return res.status(405).json({ erreur: "Méthode non autorisée.", cle: "ok" });
 
   const body = typeof req.body === "string" ? safeParse(req.body) : req.body || {};
   const image = typeof body.image === "string" ? body.image.replace(/^data:image\/\w+;base64,/, "") : "";
